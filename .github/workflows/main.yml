@@ -1,70 +1,55 @@
-name: Windows Virtual PC (6 Hours Max - Clean & Store)
+name: Windows 11 Pro 64-bit Real (Microsoft Official)
 
 on:
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: windows-latest
+  run-win11-pro:
+    runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
-      - name: 1. Tao tai khoan Admin (Pass 1234) va bat Remote Desktop
+      - name: 1. Giai phong dung luong o cung trong toi da
         run: |
-          secedit /export /cfg C:\secpol.cfg
-          (Get-Content C:\secpol.cfg) -replace "PasswordComplexity = 1", "PasswordComplexity = 0" -replace "MinimumPasswordLength = \d+", "MinimumPasswordLength = 1" | Set-Content C:\secpol.cfg
-          secedit /configure /db C:\Windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
-          Remove-Item C:\secpol.cfg -Force
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
+          df -h
 
-          $SecurePassword = ConvertTo-SecureString "1234" -AsPlainText -Force
-          if (Get-LocalUser -Name "Admin" -ErrorAction SilentlyContinue) {
-            Set-LocalUser -Name "Admin" -Password $SecurePassword -PasswordNeverExpires $true
-          } else {
-            New-LocalUser -Name "Admin" -Password $SecurePassword -FullName "Admin" -PasswordNeverExpires
-            Add-LocalGroupMember -Group "Administrators" -Member "Admin"
-          }
+      - name: 2. Ket noi Tailscale co dinh ten may
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --hostname=win11-pro --accept-routes
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -value 0
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
-
-          # Tat che do Test Mode trong Boot Configuration
-          bcdedit /set testsigning off | Out-Null
-          bcdedit /set nointegritychecks off | Out-Null
-          Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "PaintDesktopVersion" -Value 0 -Force
-
-      - name: 2. Cai dat Microsoft Store day du
+      - name: 3. Tai Windows 11 Pro 64-bit tu Microsoft va khoi chay
         run: |
-          $owner = "kkkgo"
-          $repo = "LTSC-Add-MicrosoftStore"
-          $fullUrl = "https://github.com" + $owner + "/" + $repo + ".git"
-          git clone --depth 1 $fullUrl C:\store
-          if (Test-Path "C:\store\Add-Store.cmd") {
-            Start-Process -FilePath "cmd.exe" -ArgumentList "/c C:\store\Add-Store.cmd" -Wait
-          }
-        continue-on-error: true
+          docker run -d \
+            --name windows11 \
+            --restart unless-stopped \
+            --device=/dev/kvm \
+            --cap-add NET_ADMIN \
+            -p 3389:3389 \
+            -p 8006:8006 \
+            -e VERSION="11p" \
+            -e RAM_SIZE="12G" \
+            -e CPU_CORES="4" \
+            -e DISK_SIZE="45G" \
+            -e USERNAME="Admin" \
+            -e PASSWORD="1234" \
+            -e KVM="Y" \
+            dockurr/windows
 
-      - name: 3. Cai dat va ket noi Tailscale co dinh ten may
+      - name: 4. Theo doi tien trinh cai dat va giu may chay 6 tieng
         run: |
-          winget install --id Tailscale.Tailscale -e --accept-source-agreements --accept-package-agreements --silent
-          Start-Sleep -Seconds 5
-          Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
-          $env:Path += ";C:\Program Files\Tailscale"
-          tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname="github-win-pc" --unattended --reset
-
-      - name: 4. Hien thi thong tin ket noi
-        run: |
-          $env:Path += ";C:\Program Files\Tailscale"
-          $TS_IP = tailscale ip -4
-          Write-Host "==========================================" -ForegroundColor Green
-          Write-Host "MAY AO DA SAN SANG (CHAY TOI DA 6 TIENG)" -ForegroundColor Green
-          Write-Host "Ten may (MagicDNS): github-win-pc" -ForegroundColor Yellow
-          Write-Host "IP Tailscale: $TS_IP" -ForegroundColor Yellow
-          Write-Host "Tai khoan: Admin" -ForegroundColor Cyan
-          Write-Host "Mat khau: 1234" -ForegroundColor Cyan
-          Write-Host "==========================================" -ForegroundColor Green
-
-      - name: 5. Giu may ao hoat dong trong 6 tieng
-        run: |
-          Start-Sleep -Seconds 21300
+          sleep 15
+          docker ps -a
+          echo "=========================================="
+          echo "Ten may Tailscale: win11-pro"
+          echo "IP Tailscale: $(tailscale ip -4)"
+          echo "Tai khoan RDP: Admin | Mat khau: 1234"
+          echo "Xem man hinh cai dat tren web: http://$(tailscale ip -4):8006"
+          echo "=========================================="
+          echo "Dang tu dong tai ISO Windows 11 Pro tu Microsoft va cai dat (mat khoang 8-12 phut)..."
+          sleep 600
+          docker logs windows11
+          sleep 20200
