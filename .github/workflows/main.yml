@@ -1,67 +1,79 @@
-name: Windows 11 Pro Stable (Fixed Login & Store)
+name: Windows Virtual PC (6 Hours Max - Full Clean & Store)
 
 on:
   workflow_dispatch:
 
 jobs:
-  run-win11:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: windows-latest
     timeout-minutes: 360
 
     steps:
-      - name: Giải phóng dung lượng ổ cứng trống tối đa
+      - name: 1. Tao tai khoan Admin (Pass 1234), bat RDP va xoa chu goc man hinh
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
-          sudo apt-get clean
-          df -h
+          # Tat yeu cau mat khau phuc tap
+          secedit /export /cfg C:\secpol.cfg
+          (Get-Content C:\secpol.cfg) -replace "PasswordComplexity = 1", "PasswordComplexity = 0" -replace "MinimumPasswordLength = \d+", "MinimumPasswordLength = 1" | Set-Content C:\secpol.cfg
+          secedit /configure /db C:\Windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
+          Remove-Item C:\secpol.cfg -Force
 
-      - name: Tạo script tự động cài Microsoft Store & ẩn Watermark
-        run: |
-          mkdir -p oem
-          cat << 'EOF' > oem/install.bat
+          # Tao tai khoan Admin voi mat khau 1234
+          $SecurePassword = ConvertTo-SecureString "1234" -AsPlainText -Force
+          if (Get-LocalUser -Name "Admin" -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name "Admin" -Password $SecurePassword -PasswordNeverExpires $true
+          } else {
+            New-LocalUser -Name "Admin" -Password $SecurePassword -FullName "Admin" -PasswordNeverExpires
+            Add-LocalGroupMember -Group "Administrators" -Member "Admin"
+          }
+
+          # Bat Remote Desktop va tat tuong lua chan ket noi
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+
+          # Tat che do Test Mode / Watermark he thong
+          bcdedit /set testsigning off | Out-Null
+          bcdedit /set nointegritychecks off | Out-Null
+          Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "PaintDesktopVersion" -Value 0 -Force
+
+          # Tao script tu dong an sach chu goc man hinh khi Admin dang nhap
+          $StartupScript = @"
           @echo off
-          bcdedit -set TESTSIGNING OFF
           reg add "HKCU\Control Panel\Desktop" /v PaintDesktopVersion /t REG_DWORD /d 0 /f
-
-          powershell -Command "Set-ExecutionPolicy Bypass -Scope Process -Force; Invoke-WebRequest -Uri 'https://github.com' -OutFile 'C:\store.zip'; Expand-Archive -Path 'C:\store.zip' -DestinationPath 'C:\store' -Force"
-          cd /d C:\store\LTSC-Add-MicrosoftStore-master
-          call Add-Store.cmd
-
           taskkill /f /im explorer.exe
           start explorer.exe
-          EOF
+          "@
+          Set-Content -Path "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\HideWatermark.bat" -Value $StartupScript
 
-      - name: Kết nối Tailscale cố định tên máy
-        uses: tailscale/github-action@v2
-        with:
-          authkey: ${{ secrets.TS_AUTHKEY }}
-          args: --hostname=win11-cloud --accept-routes
-
-      - name: Khởi chạy Windows 11 64-bit ổn định
+      - name: 2. Cai dat Microsoft Store day du
         run: |
-          docker run -d \
-            --name windows11 \
-            --restart unless-stopped \
-            --device=/dev/kvm \
-            --cap-add NET_ADMIN \
-            -p 3389:3389 \
-            -p 8006:8006 \
-            -v "${{ github.workspace }}/oem:/oem" \
-            -e VERSION="11" \
-            -e RAM_SIZE="12G" \
-            -e CPU_CORES="4" \
-            -e DISK_SIZE="45G" \
-            -e USERNAME="Admin" \
-            -e PASSWORD="Admin@1234" \
-            -e KVM="Y" \
-            dockurr/windows
+          Invoke-WebRequest -Uri "https://github.com" -OutFile "C:\store.zip"
+          Expand-Archive -Path "C:\store.zip" -DestinationPath "C:\store" -Force
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c C:\store\LTSC-Add-MicrosoftStore-master\Add-Store.cmd" -Wait
+          Remove-Item "C:\store.zip" -Force
+        continue-on-error: true
 
-      - name: Kiểm tra trạng thái Docker và duy trì phiên
+      - name: 3. Cai dat va ket noi Tailscale co dinh ten may
         run: |
-          sleep 15
-          docker ps -a
-          docker logs windows11
-          echo "Truy cập http://ts.net để xem màn hình cài đặt"
-          sleep 600
-          docker logs windows11
-          sleep 20200
+          winget install --id Tailscale.Tailscale -e --accept-source-agreements --accept-package-agreements --silent
+          Start-Sleep -Seconds 5
+          Start-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+          $env:Path += ";C:\Program Files\Tailscale"
+          tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname="github-win-pc" --unattended --reset
+
+      - name: 4. Hien thi thong tin ket noi
+        run: |
+          $env:Path += ";C:\Program Files\Tailscale"
+          $TS_IP = tailscale ip -4
+          Write-Host "==========================================" -ForegroundColor Green
+          Write-Host "MAY AO DA SAN SANG (CHAY TOI DA 6 TIENG)" -ForegroundColor Green
+          Write-Host "Ten may (MagicDNS): github-win-pc" -ForegroundColor Yellow
+          Write-Host "IP Tailscale: $TS_IP" -ForegroundColor Yellow
+          Write-Host "Tai khoan: Admin" -ForegroundColor Cyan
+          Write-Host "Mat khau: 1234" -ForegroundColor Cyan
+          Write-Host "==========================================" -ForegroundColor Green
+
+      - name: 5. Giu may ao hoat dong trong 6 tieng
+        run: |
+          Start-Sleep -Seconds 21300
