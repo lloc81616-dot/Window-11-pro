@@ -1,4 +1,4 @@
-name: Windows Virtual PC (6 Hours Max - Full Clean & Store)
+name: Windows Virtual PC (6 Hours Max - Clean & Store)
 
 on:
   workflow_dispatch:
@@ -11,13 +11,11 @@ jobs:
     steps:
       - name: 1. Tao tai khoan Admin (Pass 1234) va bat Remote Desktop
         run: |
-          # Tat yeu cau mat khau phuc tap
           secedit /export /cfg C:\secpol.cfg
           (Get-Content C:\secpol.cfg) -replace "PasswordComplexity = 1", "PasswordComplexity = 0" -replace "MinimumPasswordLength = \d+", "MinimumPasswordLength = 1" | Set-Content C:\secpol.cfg
           secedit /configure /db C:\Windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
           Remove-Item C:\secpol.cfg -Force
 
-          # Tao user Admin voi mat khau 1234
           $SecurePassword = ConvertTo-SecureString "1234" -AsPlainText -Force
           if (Get-LocalUser -Name "Admin" -ErrorAction SilentlyContinue) {
             Set-LocalUser -Name "Admin" -Password $SecurePassword -PasswordNeverExpires $true
@@ -26,62 +24,28 @@ jobs:
             Add-LocalGroupMember -Group "Administrators" -Member "Admin"
           }
 
-          # Bat Remote Desktop & tat tuong lua chan RDP
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -value 0
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
 
-          # Tat cac co watermark co ban trong Registry
+          # Tat che do Test Mode trong Boot Configuration
           bcdedit /set testsigning off | Out-Null
           bcdedit /set nointegritychecks off | Out-Null
           Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "PaintDesktopVersion" -Value 0 -Force
 
       - name: 2. Cai dat Microsoft Store day du
         run: |
-          git clone --depth 1 https://github.com C:\store
-          Start-Process -FilePath "cmd.exe" -ArgumentList "/c C:\store\Add-Store.cmd" -Wait
+          $owner = "kkkgo"
+          $repo = "LTSC-Add-MicrosoftStore"
+          $fullUrl = "https://github.com" + $owner + "/" + $repo + ".git"
+          git clone --depth 1 $fullUrl C:\store
+          if (Test-Path "C:\store\Add-Store.cmd") {
+            Start-Process -FilePath "cmd.exe" -ArgumentList "/c C:\store\Add-Store.cmd" -Wait
+          }
         continue-on-error: true
 
-      - name: 3. Cai dat cong cu che sach chu Windows Server 2025 o goc man hinh
-        run: |
-          # Cai Rainmeter nhe qua winget de phu lop nen sach che chu goc phai
-          winget install --id Rainmeter.Rainmeter -e --accept-source-agreements --accept-package-agreements --silent
-          
-          # Tao skin che goc phai man hinh trung mau hinh nen mac dinh (Windows 11 Bloom Blue)
-          New-Item -Path "C:\WatermarkCover" -ItemType Directory -Force | Out-Null
-          $SkinIni = @"
-          [Rainmeter]
-          Update=1000
-          BackgroundMode=2
-          SolidColor=12,56,118,255
-
-          [MeterCover]
-          Meter=String
-          W=340
-          H=55
-          Text=""
-          "@
-          Set-Content -Path "C:\WatermarkCover\Cover.ini" -Value $SkinIni
-
-          # Cau hinh Rainmeter tu dong chay va dat o goc duoi ben phai khi Admin dang nhap
-          $StartupBat = @"
-          @echo off
-          if exist "C:\Program Files\Rainmeter\Rainmeter.exe" (
-            start "" "C:\Program Files\Rainmeter\Rainmeter.exe"
-            timeout /t 2 /nobreak >nul
-            "C:\Program Files\Rainmeter\Rainmeter.exe" !ActivateConfig "WatermarkCover" "Cover.ini"
-            "C:\Program Files\Rainmeter\Rainmeter.exe" !Move 100% 100% "WatermarkCover"
-          )
-          "@
-          Set-Content -Path "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\CleanDesktop.bat" -Value $StartupBat
-          
-          # Copy skin vao thu muc mac dinh cua Rainmeter
-          New-Item -Path "C:\Users\Admin\Documents\Rainmeter\Skins\WatermarkCover" -ItemType Directory -Force | Out-Null
-          Copy-Item "C:\WatermarkCover\Cover.ini" -Destination "C:\Users\Admin\Documents\Rainmeter\Skins\WatermarkCover\Cover.ini" -Force
-        continue-on-error: true
-
-      - name: 4. Cai dat va ket noi Tailscale co dinh ten may
+      - name: 3. Cai dat va ket noi Tailscale co dinh ten may
         run: |
           winget install --id Tailscale.Tailscale -e --accept-source-agreements --accept-package-agreements --silent
           Start-Sleep -Seconds 5
@@ -89,7 +53,7 @@ jobs:
           $env:Path += ";C:\Program Files\Tailscale"
           tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname="github-win-pc" --unattended --reset
 
-      - name: 5. Hien thi thong tin ket noi
+      - name: 4. Hien thi thong tin ket noi
         run: |
           $env:Path += ";C:\Program Files\Tailscale"
           $TS_IP = tailscale ip -4
@@ -101,6 +65,6 @@ jobs:
           Write-Host "Mat khau: 1234" -ForegroundColor Cyan
           Write-Host "==========================================" -ForegroundColor Green
 
-      - name: 6. Giu may ao hoat dong trong 6 tieng
+      - name: 5. Giu may ao hoat dong trong 6 tieng
         run: |
           Start-Sleep -Seconds 21300
