@@ -1,0 +1,66 @@
+name: Windows 11 Pro Max Spec (Full Store + No Watermark)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  run-win11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Giải phóng dung lượng ổ cứng trống
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get clean
+
+      - name: Tạo script tự động cài Microsoft Store & ẩn Watermark
+        run: |
+          mkdir -p oem
+          cat << 'EOF' > oem/install.bat
+          @echo off
+          echo Dang an Test Mode va Watermark...
+          bcdedit -set TESTSIGNING OFF
+          reg add "HKCU\Control Panel\Desktop" /v PaintDesktopVersion /t REG_DWORD /d 0 /f
+
+          echo Dang tai va cai dat Microsoft Store...
+          powershell -Command "Set-ExecutionPolicy Bypass -Scope Process -Force; Invoke-WebRequest -Uri 'https://github.com' -OutFile 'C:\store.zip'; Expand-Archive -Path 'C:\store.zip' -DestinationPath 'C:\store' -Force"
+          cd /d C:\store\LTSC-Add-MicrosoftStore-master
+          call Add-Store.cmd
+
+          echo Khoi dong lai Explorer de ap dung giao dien sach...
+          taskkill /f /im explorer.exe
+          start explorer.exe
+          EOF
+
+      - name: Kết nối mạng ảo Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Chạy Windows 11 64-bit Max cấu hình
+        run: |
+          docker run -d \
+            --name windows11 \
+            --device=/dev/kvm \
+            --cap-add NET_ADMIN \
+            -p 3389:3389 \
+            -p 8006:8006 \
+            -v "${{ github.workspace }}/oem:/oem" \
+            -e VERSION="11" \
+            -e RAM_SIZE="14G" \
+            -e CPU_CORES="4" \
+            -e DISK_SIZE="60G" \
+            -e KVM="Y" \
+            dockurr/windows
+
+      - name: Hiển thị IP và duy trì phiên (5.8 tiếng)
+        run: |
+          echo "=== IP TAILSCALE CỦA BẠN ==="
+          tailscale ip -4
+          echo "============================"
+          echo "Đang cài Windows và tự động cấu hình Store (đợi khoảng 10-12 phút)..."
+          sleep 600
+          docker logs windows11
+          sleep 20200
+
